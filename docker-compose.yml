@@ -1,0 +1,79 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: fc-tm-mongo
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: orchestrator/Dockerfile
+    image: fc-tm-orchestrator:latest
+    container_name: fc-tm-orchestrator
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: fc_threatmodel
+      ORCHESTRATOR_URL: http://orchestrator:8080
+      AGENT_RUNTIME: docker
+      AGENT_IMAGE_PREFIX: fc-tm
+      PLATFORM_NETWORK: ${PLATFORM_NETWORK:-fc_agentic_threatmodel_default}
+      SKILLS_ROOT: /app/skills
+      WORKSPACE_ROOT: /shared/workspaces
+      WORK_ORDER_DIR: /shared/orders
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY must be set}
+      TM_WORKER_MODEL: ${TM_WORKER_MODEL:-claude-sonnet-5}
+      TM_ARCHITECT_MODEL: ${TM_ARCHITECT_MODEL:-claude-opus-5}
+      TM_MAX_COST_USD: ${TM_MAX_COST_USD:-15}
+      TM_MAX_LLM_CALLS: ${TM_MAX_LLM_CALLS:-120}
+      TM_MAX_TOOL_CALLS: ${TM_MAX_TOOL_CALLS:-400}
+      # Host paths the orchestrator bind-mounts into each agent it spawns.
+      # Agents are siblings, not children, so these must be host-absolute.
+      HOST_DATA_DIR: ${HOST_DATA_DIR:?set to the absolute host path of ./data}
+      HOST_SKILLS_DIR: ${HOST_SKILLS_DIR:?set to the absolute host path of ./skills}
+      HOST_LOGS_DIR: ${HOST_LOGS_DIR:?set to the absolute host path of ./logs}
+    volumes:
+      # The Docker socket is what lets the orchestrator spawn siblings. It
+      # is also full control of the host daemon — keep this service off any
+      # publicly reachable network.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./skills:/app/skills:ro
+      - ./data:/shared
+      - ./logs:/logs
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    image: fc-tm-api:latest
+    container_name: fc-tm-api
+    restart: unless-stopped
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    environment:
+      ORCHESTRATOR_URL: http://orchestrator:8080
+      API_JWT_SECRET: ${API_JWT_SECRET:?generate with openssl rand -hex 32}
+      API_JWT_AUDIENCE: ${API_JWT_AUDIENCE:-fc-threatmodel}
+    ports:
+      - "${API_PORT:-8000}:8000"
+
+volumes:
+  mongo-data:

@@ -1,0 +1,22 @@
+.env
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime state, not product source
+data/workspaces/
+data/orders/
+data/target-repo/
+logs/
+local_docs/*
+!local_docs/.gitkeep
+
+# Ground-truth inventories are answer-key material. They are oracle-side
+# only and must never be reachable from a modelling run's workspace.
+data/ground-truth/*.json
+
+# Generated deliverables
+*.docx
+!templates/*.docx
